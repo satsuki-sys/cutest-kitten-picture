@@ -1,257 +1,241 @@
 #!/usr/bin/env python3
-"""Cutest Kitten Picture Showdown — entry generator (v2).
+"""Cutest Kitten Picture Showdown -- deterministic kitten picture generator.
 
-One endearing ginger kitten peeking out of a teacup in warm window light.
-Pure Pillow, no external assets, fully deterministic. Writes /output/entry.png
-(1024x1024, PNG, under 1 MiB).
-
-v2 fixes over v1: softer light rays (blurred layer), bigger ears set wider,
-whiskers that start at the muzzle and never cross the eyes, a clear cat-mouth
-smile above the chest fur, steam curls flanking the head, a better-attached
-cup handle, and a larger butterfly with antennae.
+Draws one endearing ginger kitten peeking out of a teal teacup, using
+Pillow only (stdlib + Pillow, no network, no external assets). Renders at
+2x supersampling (2048) and downscales to 1024x1024, writing
+/output/entry.png. Fully deterministic: no randomness, no time, no I/O
+outside the repo.
 """
+
 import math
 import os
+
 from PIL import Image, ImageDraw, ImageFilter
 
-S = 2  # supersample factor; draw at 2048, downscale to 1024
-W = H = 1024 * S
-OUT = "/output/entry.png"
+S = 2048          # supersampled canvas size
+OUT = 1024        # final size
+PATH = "/output/entry.png"
+
+# ---------------------------------------------------------------- palette
+CREAM_TOP = (255, 243, 214)
+PEACH_BOT = (247, 201, 160)
+WOOD_TOP = (198, 146, 92)
+WOOD_BOT = (168, 116, 64)
+FUR = (245, 178, 105)
+FUR_DARK = (214, 138, 70)
+CREAM = (255, 240, 214)
+PINK = (244, 160, 175)
+PINK_SOFT = (246, 178, 190)
+TEAL = (126, 190, 178)
+TEAL_DARK = (88, 150, 140)
+TEAL_LIGHT = (162, 211, 198)
+RIM_PALE = (233, 245, 241)
+TEA = (74, 52, 36)
+AMBER = (198, 122, 32)
+PUPIL = (40, 26, 18)
+BROWN_LINE = (122, 84, 52)
+ORANGE = (244, 164, 80)
+ORANGE_LIGHT = (250, 196, 120)
+CHOCO = (92, 62, 40)
 
 
-def lerp(a, b, t):
-    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
-
-
-def vgrad(d, box, top, bottom):
-    x0, y0, x1, y1 = box
-    for y in range(y0, y1):
-        t = (y - y0) / max(1, y1 - y0)
-        d.line([(x0, y), (x1, y)], fill=lerp(top, bottom, t))
-
-
-def soft_circle(img, cx, cy, r, color, blur):
-    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color + (255,))
-    layer = layer.filter(ImageFilter.GaussianBlur(blur))
-    img.alpha_composite(layer)
+def vertical_gradient(size, top, bottom):
+    """Smooth vertical gradient built from a 1x256 strip."""
+    strip = Image.new("RGB", (1, 256))
+    px = strip.load()
+    for y in range(256):
+        t = y / 255.0
+        px[0, y] = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
+    return strip.resize((size, size), Image.BICUBIC)
 
 
 def main():
-    img = Image.new("RGBA", (W, H), (255, 244, 224, 255))
-    d = ImageDraw.Draw(img)
+    img = vertical_gradient(S, CREAM_TOP, PEACH_BOT).convert("RGBA")
 
-    # --- warm background: cream -> peach, sun glow upper left ---
-    vgrad(d, (0, 0, W, H), (255, 246, 228), (255, 212, 176))
-    soft_circle(img, int(W * 0.22), int(H * 0.16), int(W * 0.42),
-                (255, 236, 180), int(W * 0.10))
-    d = ImageDraw.Draw(img)
+    # ---------------------------------------------------------- sun glow
+    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gd.ellipse((-500, -500, 1150, 1150), fill=(255, 240, 190, 110))
+    glow = glow.filter(ImageFilter.GaussianBlur(260))
+    img.alpha_composite(glow)
 
-    # --- soft window-light rays (blurred so edges never band) ---
-    rays = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    dr = ImageDraw.Draw(rays)
-    for i, alpha in enumerate((26, 18, 14)):
-        x0 = int(W * (0.04 + i * 0.07))
-        dr.polygon([(x0, 0), (x0 + int(W * 0.11), 0),
-                    (x0 + int(W * 0.36), H), (x0 + int(W * 0.19), H)],
-                   fill=(255, 250, 225, alpha))
-    rays = rays.filter(ImageFilter.GaussianBlur(int(W * 0.02)))
+    # ------------------------------------------------- diagonal window light
+    rays = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    rd = ImageDraw.Draw(rays)
+    rd.polygon([(120, 0), (520, 0), (1250, S), (850, S)], fill=(255, 255, 255, 26))
+    rd.polygon([(700, 0), (950, 0), (1680, S), (1430, S)], fill=(255, 255, 255, 20))
+    rd.polygon([(1350, 0), (1500, 0), (2048, S), (1900, S)], fill=(255, 255, 255, 16))
+    rays = rays.filter(ImageFilter.GaussianBlur(90))
     img.alpha_composite(rays)
+
+    # ------------------------------------------------------------ table band
+    table = vertical_gradient(S, WOOD_TOP, WOOD_BOT).convert("RGBA")
+    table_mask = Image.new("L", (S, S), 0)
+    td = ImageDraw.Draw(table_mask)
+    td.rectangle((0, 1640, S, S), fill=255)
+    img.paste(table, (0, 0), table_mask)
+    td = ImageDraw.Draw(img)
+    td.line((0, 1820, S, 1820), fill=(150, 100, 55, 255), width=6)
+    td.line((0, 1970, S, 1970), fill=(150, 100, 55, 255), width=6)
+
+    # soft shadow under the saucer on the table
+    shadow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow)
+    sd.ellipse((430, 1760, 1618, 1930), fill=(90, 55, 25, 90))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(40))
+    img.alpha_composite(shadow)
+
+    # ------------------------------------------------------- saucer (first)
     d = ImageDraw.Draw(img)
+    d.ellipse((384, 1645, 1664, 1875), fill=TEAL_LIGHT + (255,))
+    d.ellipse((384, 1645, 1664, 1875), outline=TEAL_DARK + (255,), width=8)
+    # shallow inner dish line
+    d.ellipse((520, 1670, 1528, 1850), outline=(255, 255, 255, 90), width=6)
+    # shadow the cup casts onto the saucer
+    cup_shadow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(cup_shadow)
+    cd.ellipse((760, 1660, 1288, 1780), fill=(70, 120, 112, 110))
+    cup_shadow = cup_shadow.filter(ImageFilter.GaussianBlur(18))
+    img.alpha_composite(cup_shadow)
 
-    # --- table ---
-    d.rectangle([0, int(H * 0.80), W, H], fill=(212, 162, 108, 255))
-    d.rectangle([0, int(H * 0.80), W, int(H * 0.80) + 6 * S],
-                fill=(188, 136, 86, 255))
-    d.ellipse([int(W * 0.10), int(H * 0.815), int(W * 0.90), int(H * 0.86)],
-              fill=(230, 188, 136, 255))
+    # ------------------------------------------------- handle (behind cup)
+    d = ImageDraw.Draw(img)
+    d.ellipse((1390, 1300, 1700, 1570), outline=TEAL_DARK + (255,), width=58)
+    d.ellipse((1390, 1300, 1700, 1570), outline=TEAL + (255,), width=34)
 
-    # --- saucer ---
-    cx, cy = W // 2, int(H * 0.86)
-    d.ellipse([cx - int(W * 0.34), cy - int(H * 0.035),
-               cx + int(W * 0.34), cy + int(H * 0.035)],
-              fill=(120, 156, 146, 255))
-    d.ellipse([cx - int(W * 0.34), cy - int(H * 0.035),
-               cx + int(W * 0.34), cy + int(H * 0.012)],
-              fill=(146, 184, 172, 255))
+    # ------------------------------------------------- cup body (narrower)
+    d = ImageDraw.Draw(img)
+    d.polygon(
+        [(648, 1252), (1400, 1252), (1352, 1500), (1290, 1692),
+         (1200, 1722), (848, 1722), (758, 1692), (696, 1500)],
+        fill=TEAL + (255,),
+    )
+    # thin darker seam where the cup meets the saucer, so they read apart
+    d.line((758, 1692, 848, 1722, 1200, 1722, 1290, 1692),
+           fill=TEAL_DARK + (255,), width=12, joint="curve")
+    # pale rim band and dark tea surface
+    d.ellipse((648, 1178, 1400, 1322), fill=RIM_PALE + (255,))
+    d.ellipse((706, 1198, 1342, 1302), fill=TEA + (255,))
 
-    # --- teacup body ---
-    cup_top = int(H * 0.60)
-    cup_bot = int(H * 0.88)
-    cup_l = cx - int(W * 0.25)
-    cup_r = cx + int(W * 0.25)
-    # handle (right side, overlapping the cup body so it reads attached)
-    d.ellipse([cup_r - int(W * 0.055), int(H * 0.665),
-               cup_r + int(W * 0.105), int(H * 0.805)],
-              outline=(110, 146, 136, 255), width=18 * S)
-    d.pieslice([cup_l, cup_top - int(H * 0.06), cup_r, cup_top + int(H * 0.06)],
-               180, 360, fill=(146, 184, 172, 255))
-    d.polygon([(cup_l, cup_top), (cup_r, cup_top),
-               (cup_r - int(W * 0.045), cup_bot),
-               (cup_l + int(W * 0.045), cup_bot)],
-              fill=(146, 184, 172, 255))
-    d.pieslice([cup_l + int(W * 0.045), cup_bot - int(H * 0.05),
-                cup_r - int(W * 0.045), cup_bot + int(H * 0.02)],
-               0, 180, fill=(146, 184, 172, 255))
-    # rim, tea surface, stripe
-    d.ellipse([cup_l, cup_top - int(H * 0.028), cup_r, cup_top + int(H * 0.028)],
-              fill=(214, 232, 226, 255))
-    d.ellipse([cup_l + int(W * 0.012), cup_top - int(H * 0.016),
-               cup_r - int(W * 0.012), cup_top + int(H * 0.016)],
-              fill=(96, 84, 66, 255))
-    d.rectangle([cup_l + int(W * 0.01), int(H * 0.70),
-                 cup_r - int(W * 0.01), int(H * 0.715)],
-                fill=(232, 214, 190, 255))
-
-    # --- kitten head ---
-    hx, hy = cx, int(H * 0.465)
-    hr = int(W * 0.225)
-    fur = (244, 178, 110, 255)
-    fur_dark = (226, 148, 82, 255)
-    cream = (255, 240, 214, 255)
-
-    # ears: bigger, set wider and higher so the tips stay clear of the fur
-    for sgn in (-1, 1):
-        ex = hx + sgn * int(W * 0.175)
-        ey = hy - int(H * 0.185)
-        d.polygon([(ex - sgn * int(W * 0.085), ey + int(H * 0.075)),
-                   (ex + sgn * int(W * 0.035), ey - int(H * 0.105)),
-                   (ex + sgn * int(W * 0.105), ey + int(H * 0.055))],
-                  fill=fur)
-        d.polygon([(ex - sgn * int(W * 0.048), ey + int(H * 0.045)),
-                   (ex + sgn * int(W * 0.022), ey - int(H * 0.062)),
-                   (ex + sgn * int(W * 0.062), ey + int(H * 0.035))],
-                  fill=(244, 158, 158, 255))
-
-    # fluffy head outline: scallop circles, then the face disc
-    for ang in range(0, 360, 12):
-        a = math.radians(ang)
-        tx = hx + int(math.cos(a) * hr * 0.97)
-        ty = hy + int(math.sin(a) * hr * 0.97)
-        d.ellipse([tx - int(hr * 0.16), ty - int(hr * 0.16),
-                   tx + int(hr * 0.16), ty + int(hr * 0.16)], fill=fur)
-    d.ellipse([hx - hr, hy - hr, hx + hr, hy + hr], fill=fur)
-
-    # forehead tabby stripes
-    for dx, wdt in ((-70, 26), (0, 30), (70, 26)):
-        x = hx + dx * S
-        d.arc([x - wdt * S, hy - int(H * 0.205), x + wdt * S, hy - int(H * 0.105)],
-              200, 340, fill=fur_dark, width=9 * S)
-
-    # cream muzzle / cheeks
-    d.ellipse([hx - int(W * 0.115), hy + int(H * 0.015),
-               hx + int(W * 0.115), hy + int(H * 0.115)], fill=cream)
-    # blush
-    for sgn in (-1, 1):
-        bx = hx + sgn * int(W * 0.135)
-        d.ellipse([bx - int(W * 0.028), hy + int(H * 0.055),
-                   bx + int(W * 0.028), hy + int(H * 0.095)],
-                  fill=(250, 170, 160, 140))
-
-    # --- eyes: big, warm amber, highlights ---
-    for sgn in (-1, 1):
-        ex = hx + sgn * int(W * 0.088)
-        ey = hy - int(H * 0.02)
-        erx, ery = int(W * 0.052), int(H * 0.058)
-        d.ellipse([ex - erx, ey - ery, ex + erx, ey + ery],
-                  fill=(255, 255, 255, 255))
-        ir = int(W * 0.040)
-        d.ellipse([ex - ir, ey - ir, ex + ir, ey + ir], fill=(214, 132, 44, 255))
-        pr = int(W * 0.021)
-        d.ellipse([ex - pr, ey - pr - int(H * 0.004),
-                   ex + pr, ey + pr - int(H * 0.004)], fill=(40, 26, 18, 255))
-        d.ellipse([ex - int(W * 0.024), ey - int(H * 0.032),
-                   ex - int(W * 0.004), ey - int(H * 0.012)],
-                  fill=(255, 255, 255, 255))
-        d.ellipse([ex + int(W * 0.010), ey + int(H * 0.018),
-                   ex + int(W * 0.022), ey + int(H * 0.030)],
-                  fill=(255, 255, 255, 220))
-        d.arc([ex - erx, ey - ery, ex + erx, ey + ery], 195, 345,
-              fill=(120, 70, 40, 255), width=6 * S)
-
-    # --- nose + mouth: small pink nose, clear cat smile ---
-    nx, ny = hx, hy + int(H * 0.05)
-    d.polygon([(nx - int(W * 0.022), ny - int(H * 0.006)),
-               (nx + int(W * 0.022), ny - int(H * 0.006)),
-               (nx, ny + int(H * 0.020))], fill=(232, 120, 120, 255))
-    d.line([(nx, ny + int(H * 0.020)), (nx, ny + int(H * 0.030))],
-           fill=(150, 90, 60, 255), width=5 * S)
-    d.arc([nx - int(W * 0.032), ny + int(H * 0.022),
-           nx, ny + int(H * 0.058)], 0, 180, fill=(150, 90, 60, 255), width=5 * S)
-    d.arc([nx, ny + int(H * 0.022),
-           nx + int(W * 0.032), ny + int(H * 0.058)], 0, 180,
-          fill=(150, 90, 60, 255), width=5 * S)
-
-    # --- whiskers: from the muzzle edge, angled gently down, never near eyes ---
-    for sgn in (-1, 1):
-        for dy, tilt in ((0.045, 0.015), (0.07, 0.05)):
-            y0 = hy + int(H * dy)
-            x0 = hx + sgn * int(W * 0.105)
-            x1 = hx + sgn * int(W * 0.225)
-            y1 = y0 + int(H * tilt)
-            d.line([(x0, y0), (x1, y1)], fill=(255, 255, 255, 210), width=4 * S)
-
-    # --- chest fur spilling over the cup rim (kept below the mouth) ---
-    for fx in (-0.16, -0.08, 0.0, 0.08, 0.16):
-        fx0 = hx + int(W * fx)
-        fy0 = int(H * 0.615)
-        r = int(W * 0.045)
-        d.ellipse([fx0 - r, fy0 - int(r * 0.5), fx0 + r, fy0 + int(r * 0.9)],
-                  fill=fur)
-    d.ellipse([hx - int(W * 0.16), int(H * 0.59),
-               hx + int(W * 0.16), int(H * 0.685)], fill=fur)
-
-    # --- one paw draped over the rim (right side) ---
-    px, py = hx + int(W * 0.185), int(H * 0.63)
-    d.ellipse([px - int(W * 0.048), py - int(H * 0.030),
-               px + int(W * 0.048), py + int(H * 0.030)], fill=cream)
-    for tx in (-0.028, 0.0, 0.028):
-        d.ellipse([px + int(W * tx) - int(W * 0.011), py + int(H * 0.012),
-                   px + int(W * tx) + int(W * 0.011), py + int(H * 0.030)],
-                  fill=(244, 158, 158, 255))
-
-    # --- steam curls flanking the head (drawn after the head, subtle) ---
-    for sx, phase in ((hx - int(W * 0.27), 0.0), (hx + int(W * 0.27), 1.2)):
+    # ------------------------------------------------------------- steam
+    steam = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    std = ImageDraw.Draw(steam)
+    for base_x, phase in ((470, 0.0), (1578, 1.7)):
         pts = []
-        for i in range(41):
-            t = i / 40.0
-            x = sx + int(math.sin(t * 5.0 + phase) * W * 0.014 * (1 - t * 0.4))
-            y = int(H * 0.58) - int(t * H * 0.15)
+        for i in range(61):
+            t = i / 60.0
+            y = 470 + t * 460
+            x = base_x + 42 * math.sin(t * math.pi * 2.2 + phase)
             pts.append((x, y))
-        d.line(pts, fill=(255, 255, 255, 120), width=7 * S, joint="curve")
+        std.line(pts, fill=(255, 255, 255, 150), width=13, joint="curve")
+    steam = steam.filter(ImageFilter.GaussianBlur(7))
+    img.alpha_composite(steam)
 
-    # --- butterfly, top right, with antennae ---
-    bx, by = int(W * 0.82), int(H * 0.185)
-    for sgn in (-1, 1):
-        x0, x1 = bx + sgn * int(W * 0.014), bx + sgn * int(W * 0.052)
-        x0, x1 = min(x0, x1), max(x0, x1)
-        d.ellipse([x0, by - int(H * 0.028), x1, by + int(H * 0.004)],
-                  fill=(255, 170, 90, 255))
-        y0, y1 = bx + sgn * int(W * 0.010), bx + sgn * int(W * 0.038)
-        y0, y1 = min(y0, y1), max(y0, y1)
-        d.ellipse([y0, by + int(H * 0.008), y1, by + int(H * 0.034)],
-                  fill=(255, 200, 120, 255))
-    d.ellipse([bx - int(W * 0.007), by - int(H * 0.030),
-               bx + int(W * 0.007), by + int(H * 0.036)], fill=(90, 60, 40, 255))
-    for sgn in (-1, 1):
-        d.line([(bx + sgn * int(W * 0.004), by - int(H * 0.030)),
-                (bx + sgn * int(W * 0.016), by - int(H * 0.048))],
-               fill=(90, 60, 40, 255), width=3 * S)
+    # ----------------------------------------------------------- kitten ears
+    d = ImageDraw.Draw(img)
+    # left ear (outer, then pink inner)
+    d.polygon([(556, 640), (636, 316), (902, 572)], fill=FUR + (255,))
+    d.polygon([(618, 586), (658, 402), (832, 544)], fill=PINK + (255,))
+    # right ear
+    d.polygon([(1492, 640), (1412, 316), (1146, 572)], fill=FUR + (255,))
+    d.polygon([(1430, 586), (1390, 402), (1216, 544)], fill=PINK + (255,))
 
-    # --- vignette ---
-    vig = Image.new("L", (W, H), 0)
-    dv = ImageDraw.Draw(vig)
-    dv.ellipse([-int(W * 0.18), -int(H * 0.18), int(W * 1.18), int(H * 1.18)],
-               fill=255)
-    vig = vig.filter(ImageFilter.GaussianBlur(int(W * 0.12)))
-    dark = Image.new("RGBA", (W, H), (120, 70, 40, 255))
-    img = Image.composite(img, dark, vig)
-    img = img.convert("RGB").resize((1024, 1024), Image.LANCZOS)
+    # ------------------------------------------- head: scalloped fluffy edge
+    d = ImageDraw.Draw(img)
+    cx, cy, r = 1024, 862, 428
+    for i in range(30):
+        a = 2 * math.pi * i / 30
+        bx = cx + int(408 * math.cos(a))
+        by = cy + int(408 * math.sin(a))
+        d.ellipse((bx - 62, by - 62, bx + 62, by + 62), fill=FUR + (255,))
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=FUR + (255,))
 
-    os.makedirs("/output", exist_ok=True)
-    img.save(OUT, "PNG", optimize=True)
-    print("wrote", OUT, img.size)
+    # forehead tabby stripes (three little cap arcs)
+    d = ImageDraw.Draw(img)
+    for sx in (884, 1024, 1164):
+        d.arc((sx - 44, 556, sx + 44, 664), start=200, end=340,
+              fill=FUR_DARK + (255,), width=13)
+    # short darker fur strokes on the cheeks only: kept well clear of the
+    # eyes so they read as fur texture, never as eyebrows
+    for x0, y0, x1, y1 in (
+        (700, 940, 742, 982), (692, 1004, 736, 1036), (706, 1072, 748, 1100),
+        (1348, 940, 1306, 982), (1356, 1004, 1312, 1036), (1342, 1072, 1300, 1100),
+    ):
+        d.line((x0, y0, x1, y1), fill=FUR_DARK + (255,), width=10)
+
+    # ------------------------------------------------------------ eyes (big)
+    d = ImageDraw.Draw(img)
+    for ex in (845, 1203):
+        ey = 828
+        d.ellipse((ex - 116, ey - 116, ex + 116, ey + 116), fill=(255, 255, 255, 255))
+        d.ellipse((ex - 84, ey - 84, ex + 84, ey + 84), fill=AMBER + (255,))
+        d.ellipse((ex - 47, ey - 47, ex + 47, ey + 47), fill=PUPIL + (255,))
+        d.ellipse((ex - 58, ey - 62, ex - 2, ey - 6), fill=(255, 255, 255, 255))
+        d.ellipse((ex + 26, ey + 30, ex + 54, ey + 58), fill=(255, 255, 255, 255))
+
+    # --------------------------------------------------- muzzle, nose, mouth
+    d = ImageDraw.Draw(img)
+    d.ellipse((809, 927, 1239, 1163), fill=CREAM + (255,))
+    d.polygon([(990, 982), (1058, 982), (1024, 1036)], fill=(240, 130, 150, 255))
+    d.line((1024, 1036, 1024, 1058), fill=BROWN_LINE + (255,), width=9)
+    d.arc((958, 1032, 1024, 1094), start=0, end=180, fill=BROWN_LINE + (255,), width=10)
+    d.arc((1024, 1032, 1090, 1094), start=0, end=180, fill=BROWN_LINE + (255,), width=10)
+
+    # blush cheeks (soft, on a translucent layer)
+    blush = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(blush)
+    bd.ellipse((738, 1006, 872, 1092), fill=PINK_SOFT + (170,))
+    bd.ellipse((1176, 1006, 1310, 1092), fill=PINK_SOFT + (170,))
+    img.alpha_composite(blush)
+
+    # ------------------------------------------- whiskers (muzzle edge, down)
+    d = ImageDraw.Draw(img)
+    for x0, y0, x1, y1 in (
+        (838, 1002, 566, 1014), (836, 1052, 568, 1092), (846, 1098, 602, 1172),
+        (1210, 1002, 1482, 1014), (1212, 1052, 1480, 1092), (1202, 1098, 1446, 1172),
+    ):
+        d.line((x0, y0, x1, y1), fill=(255, 255, 255, 235), width=7)
+
+    # --------------------------------- fluffy chest spilling over the cup rim
+    d = ImageDraw.Draw(img)
+    for bx, by, br in ((812, 1300, 74), (936, 1336, 80), (1064, 1336, 80),
+                       (1188, 1300, 74), (1024, 1352, 84)):
+        d.ellipse((bx - br, by - br, bx + br, by + br), fill=FUR + (255,))
+    d.ellipse((776, 1236, 1272, 1384), fill=FUR + (255,))
+
+    # ------------------------------------------- paw draped over the rim
+    d = ImageDraw.Draw(img)
+    d.ellipse((1236, 1228, 1476, 1372), fill=CREAM + (255,))
+    for tx in (1292, 1356, 1420):
+        d.ellipse((tx - 24, 1318, tx + 24, 1366), fill=PINK + (255,))
+
+    # ----------------------------------------------------------- butterfly
+    d = ImageDraw.Draw(img)
+    bx, by = 1700, 380
+    d.ellipse((bx - 64, by - 84, bx - 10, by - 18), fill=ORANGE + (255,))
+    d.ellipse((bx + 10, by - 84, bx + 64, by - 18), fill=ORANGE + (255,))
+    d.ellipse((bx - 54, by - 12, bx - 8, by + 42), fill=ORANGE_LIGHT + (255,))
+    d.ellipse((bx + 8, by - 12, bx + 54, by + 42), fill=ORANGE_LIGHT + (255,))
+    d.ellipse((bx - 11, by - 78, bx + 11, by + 48), fill=CHOCO + (255,))
+    d.line((bx - 4, by - 76, bx - 30, by - 122), fill=CHOCO + (255,), width=6)
+    d.line((bx + 4, by - 76, bx + 30, by - 122), fill=CHOCO + (255,), width=6)
+
+    # ------------------------------------------------------------- vignette
+    mask = Image.new("L", (S, S), 0)
+    md = ImageDraw.Draw(mask)
+    md.ellipse((-320, -320, S + 320, S + 320), fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(420))
+    inv = mask.point(lambda p: int((255 - p) * 0.26))
+    dark = Image.new("RGBA", (S, S), (60, 35, 15, 255))
+    img.paste(dark, (0, 0), inv)
+
+    # -------------------------------------------------- downscale and write
+    out = img.convert("RGB").resize((OUT, OUT), Image.LANCZOS)
+    os.makedirs(os.path.dirname(PATH), exist_ok=True)
+    out.save(PATH, format="PNG", optimize=True)
+    size = os.path.getsize(PATH)
+    print("wrote %s (%dx%d, %d bytes)" % (PATH, OUT, OUT, size))
 
 
 if __name__ == "__main__":
